@@ -626,6 +626,10 @@ function currentMes(){ return todayISO().slice(0,7); }
 function esCotizadoCompleto(r){
   return String(r.csp||"").trim() !== "";
 }
+/* Notificado: la fila se marca en verde cuando ya se escribieron los principios activos. */
+function esNotificadoCompleto(r){
+  return String(r.principiosActivos||"").trim() !== "";
+}
 function diasDesde(iso){
   if(!iso) return 0;
   var then = new Date(iso).getTime();
@@ -1238,6 +1242,10 @@ function renderEstadoView(estado){
     editFields = {pacienteNombre:true, tutor:true, telefono:true, monto:true, costo:true, recetarioEditable:true,
       principiosActivos:true};
     editHint = 'Puedes editar el <strong>paciente</strong>, <strong>tutor</strong>, <strong>teléfono</strong>, <strong>monto</strong>, <strong>costo</strong>, <strong>recetario</strong> y <strong>principios activos</strong> directamente en la tabla.';
+    if(estado === "NOTIFICADO"){
+      editFields.highlightPrincipios = true;
+      editHint += ' Las filas se resaltan cuando escribes los <strong>principios activos</strong>; las sin resaltar aún no los tienen.';
+    }
   } else if(estado === "NO ES POSIBLE ELABORAR"){
     editFields = {pacienteNombre:true, telefono:true, observacion:true, hidePrincipios:true, hideFecha:true, hideMonto:true, hideRecetario:true};
     editHint = 'Puedes editar el <strong>paciente</strong>, el <strong>teléfono</strong>, el <strong>estado</strong> y la <strong>observación</strong> (motivo) directamente en la tabla.';
@@ -1478,7 +1486,9 @@ function recetasTable(list, showPaciente, editFields){
   html += '</tr></thead><tbody>';
   list.forEach(function(r){
     var rowCompleto = editFields.highlightCompleto && esCotizadoCompleto(r);
-    html += '<tr data-id="'+r.id+'"'+(rowCompleto?' class="row-completo" title="C.S.P. escrito: paciente avisado"':'')+'>';
+    var rowPrincipios = editFields.highlightPrincipios && esNotificadoCompleto(r);
+    html += '<tr data-id="'+r.id+'"'+(rowCompleto?' class="row-completo" title="C.S.P. escrito: paciente avisado"':
+      rowPrincipios?' class="row-completo" title="Principios activos escritos"':'')+'>';
     if(showPaciente){
       if(editFields.pacienteNombre){
         html += '<td><input type="text" class="cell-edit cell-edit-text" data-id="'+r.id+'" data-field="pacienteNombre" ' +
