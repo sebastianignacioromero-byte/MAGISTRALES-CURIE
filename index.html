@@ -1545,8 +1545,11 @@ function recetasTable(list, showPaciente, editFields){
       rowPrincipios?' class="row-completo" title="Principios activos escritos"':'')+'>';
     if(showPaciente){
       if(editFields.pacienteNombre){
-        html += '<td><input type="text" class="cell-edit cell-edit-text" data-id="'+r.id+'" data-field="pacienteNombre" ' +
-          'value="'+esc(r.pacienteNombre||"")+'" placeholder="Nombre del paciente" style="font-weight:600;"></td>';
+        var inputNombre = '<input type="text" class="cell-edit cell-edit-text" data-id="'+r.id+'" data-field="pacienteNombre" ' +
+          'value="'+esc(r.pacienteNombre||"")+'" placeholder="Nombre del paciente" style="font-weight:600;">';
+        html += r.origen === "web"
+          ? '<td><div style="display:flex;align-items:center;gap:4px;">'+inputNombre+'<span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span></div></td>'
+          : '<td>'+inputNombre+'</td>';
       } else {
         html += '<td><div class="cell-main">'+esc(r.pacienteNombre||"—")+(r.foto?' <span title="Tiene foto/PDF adjunto">📎</span>':'')+(r.origen==="web"?' <span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span>':'')+'</div>' +
           (r.tutor ? '<div class="cell-sub">'+esc(r.tutor)+'</div>' : '') + '</td>';
