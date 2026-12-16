@@ -490,6 +490,11 @@
         <label class="field-label">Observación</label>
         <textarea id="rf-obs" placeholder="Notas internas"></textarea>
       </div>
+      <div class="field" id="rf-web" style="display:none;">
+        <label class="field-label">Solicitud desde la web</label>
+        <div id="rf-web-datos" style="font-size:13px;line-height:1.6;"></div>
+        <div id="rf-web-adjuntos" style="margin-top:6px;font-size:13px;"></div>
+      </div>
       <div class="field">
         <label class="field-label">Foto / PDF de la receta médica</label>
         <div class="photo-drop" id="rf-photo-drop">
@@ -730,6 +735,10 @@ function rowToReceta(row){
     fotoTipo: row.foto_tipo || null,
     mes: row.mes || "",
     elaboracionConfirmadaAt: row.elaboracion_confirmada_at || null,
+    rut: row.rut || "",
+    correo: row.correo || "",
+    origen: row.origen || "",
+    adjuntos: Array.isArray(row.adjuntos) ? row.adjuntos : [],
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -1539,7 +1548,7 @@ function recetasTable(list, showPaciente, editFields){
         html += '<td><input type="text" class="cell-edit cell-edit-text" data-id="'+r.id+'" data-field="pacienteNombre" ' +
           'value="'+esc(r.pacienteNombre||"")+'" placeholder="Nombre del paciente" style="font-weight:600;"></td>';
       } else {
-        html += '<td><div class="cell-main">'+esc(r.pacienteNombre||"—")+(r.foto?' <span title="Tiene foto/PDF adjunto">📎</span>':'')+'</div>' +
+        html += '<td><div class="cell-main">'+esc(r.pacienteNombre||"—")+(r.foto?' <span title="Tiene foto/PDF adjunto">📎</span>':'')+(r.origen==="web"?' <span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span>':'')+'</div>' +
           (r.tutor ? '<div class="cell-sub">'+esc(r.tutor)+'</div>' : '') + '</td>';
       }
     }
@@ -1817,8 +1826,31 @@ function openRecetaModal(recetaId, pacienteIdPreset){
 
   if(r && r.foto){ state.photoData = r.foto; state.photoTipo = r.fotoTipo; }
   renderPhotoPreview();
+  renderSolicitudWeb(r);
 
   openModal("modal-receta");
+}
+/* Solicitudes que llegan del formulario de la tienda (función recibir-cotizacion-web):
+   RUT, correo y hasta 3 archivos privados, que se abren con enlaces firmados de 10 minutos. */
+function renderSolicitudWeb(r){
+  var caja = $("rf-web");
+  if(!r || r.origen !== "web"){ caja.style.display = "none"; return; }
+  caja.style.display = "";
+  $("rf-web-datos").innerHTML = "<b>RUT:</b> " + esc(r.rut||"—") + " &nbsp;·&nbsp; <b>Correo:</b> " + esc(r.correo||"—");
+  var cont = $("rf-web-adjuntos");
+  var lista = r.adjuntos || [];
+  if(!lista.length){ cont.innerHTML = "Sin archivos adjuntos."; return; }
+  cont.innerHTML = "Abriendo adjuntos…";
+  Promise.all(lista.map(function(a){
+    return sb.storage.from("cotizaciones-web").createSignedUrl(a.ruta, 600).then(function(res){
+      var url = res && res.data && res.data.signedUrl;
+      return url
+        ? '<a href="'+esc(url)+'" target="_blank" rel="noopener">📎 '+esc(a.nombre||"archivo")+'</a>'
+        : '<span>📎 '+esc(a.nombre||"archivo")+' (no disponible)</span>';
+    });
+  })).then(function(items){
+    if(state.editingRecetaId === r.id) cont.innerHTML = items.join("<br>");
+  });
 }
 $("rf-save").addEventListener("click", saveReceta);
 $("rf-delete").addEventListener("click", function(){
