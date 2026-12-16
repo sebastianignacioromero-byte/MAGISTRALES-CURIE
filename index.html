@@ -1860,9 +1860,18 @@ $("rf-delete").addEventListener("click", function(){
   if(!state.editingRecetaId) return;
   if(!confirm("¿Eliminar esta receta? Esta acción no se puede deshacer.")) return;
   var idToDelete = state.editingRecetaId;
+  var borrada = state.recetas.find(function(r){ return r.id===idToDelete; });
+  var rutasAdjuntos = ((borrada && borrada.adjuntos) || []).map(function(a){ return a.ruta; }).filter(Boolean);
   state.recetas = state.recetas.filter(function(r){ return r.id!==idToDelete; });
   toast("Receta eliminada"); closeModal("modal-receta"); render();
-  deleteRecetaRow(idToDelete);
+  deleteRecetaRow(idToDelete).then(function(ok){
+    // los archivos de una solicitud web (fotos de la receta, datos de salud) se borran junto con
+    // la receta: sin ella nadie podría verlos desde la plataforma y quedarían guardados sin uso
+    if(!ok || !rutasAdjuntos.length) return;
+    sb.storage.from("cotizaciones-web").remove(rutasAdjuntos).then(function(res){
+      if(res.error){ console.error(res.error); toast("La receta se eliminó, pero no sus archivos adjuntos: " + res.error.message, true); }
+    });
+  });
 });
 
 function saveReceta(){
