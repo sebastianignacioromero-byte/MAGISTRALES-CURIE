@@ -1110,7 +1110,52 @@ $("global-search").addEventListener("input", function(e){
 
 $("btn-new-receta").addEventListener("click", function(){ openRecetaModal(); });
 
+/* Cada render vuelve a dibujar la tabla completa (también cuando llega un cambio en tiempo real
+   de otra receta o el eco de lo que se acaba de guardar). Si en ese momento se está escribiendo
+   en una celda, se recuerda cuál era, el texto aún sin guardar y el cursor, y se restauran en la
+   celda nueva: así no se pierde lo escrito ni el foco a mitad de palabra. */
+function capturarFoco(){
+  var el = document.activeElement, cont = $("content");
+  if(!el || !cont || !cont.contains(el) || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return null;
+  var id = el.getAttribute("data-id"), field = el.getAttribute("data-field");
+  var selector = (id && field) ? '[data-id="'+id+'"][data-field="'+field+'"]' : (el.id ? "#"+el.id : null);
+  if(!selector) return null;
+  var foco = {selector: selector, value: el.value, start: null, end: null};
+  try { foco.start = el.selectionStart; foco.end = el.selectionEnd; } catch(e){}
+  return foco;
+}
+function restaurarFoco(foco){
+  if(!foco) return;
+  var el = null;
+  try { el = $("content").querySelector(foco.selector); } catch(e){ return; }
+  if(!el) return;
+  var dibujado = el.value;
+  if(dibujado !== foco.value){
+    el.value = foco.value;
+    // el navegador no avisa "change" por texto puesto desde el código: si se sale de la celda
+    // sin escribir nada más, se avisa a mano para que igual se guarde
+    var huboChange = false;
+    el.addEventListener("change", function(){ huboChange = true; }, {once: true});
+    el.addEventListener("blur", function(){
+      if(!huboChange && el.value !== dibujado) el.dispatchEvent(new Event("change"));
+    }, {once: true});
+  }
+  el.focus();
+  if(foco.start !== null){ try { el.setSelectionRange(foco.start, foco.end); } catch(e){} }
+}
+var redibujando = false, renderPendiente = false;
 function render(){
+  // al reemplazar la tabla, el navegador saca la celda en que se escribe y dispara su "change"
+  // (que guarda y vuelve a llamar a render): ese aviso se ignora mientras se redibuja y el texto
+  // pasa a la celda nueva
+  if(redibujando){ renderPendiente = true; return; }
+  var foco = capturarFoco();
+  redibujando = true;
+  try { renderPantalla(); } finally { redibujando = false; }
+  restaurarFoco(foco);
+  if(renderPendiente){ renderPendiente = false; render(); }
+}
+function renderPantalla(){
   document.querySelectorAll(".nav-item").forEach(function(el){
     el.classList.toggle("active", el.getAttribute("data-view")===state.view);
   });
@@ -1656,6 +1701,7 @@ function bindRecetaRows(){
   document.querySelectorAll(".cell-edit").forEach(function(el){
     el.addEventListener("click", function(e){ e.stopPropagation(); });
     el.addEventListener("change", function(){
+      if(redibujando) return; // la celda se está reemplazando: el texto sigue en la celda nueva
       updateRecetaField(el.getAttribute("data-id"), el.getAttribute("data-field"), el.value);
     });
   });
