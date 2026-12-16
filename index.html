@@ -691,7 +691,7 @@ window.addEventListener("drop", function(e){ e.preventDefault(); });
    confirmar-elaboracion (correo del recetario) o setElaboracionConfirmada(), y así un
    guardado de otra pestaña con datos viejos no la borra. */
 function recetaToRow(r){
-  return {
+  var fila = {
     id: r.id,
     paciente_id: r.pacienteId || null,
     paciente_nombre: r.pacienteNombre || "",
@@ -713,6 +713,9 @@ function recetaToRow(r){
     created_at: r.createdAt || new Date().toISOString(),
     updated_at: r.updatedAt || new Date().toISOString()
   };
+  // foto sin cargar (undefined): no se envía, así no se borra la que está en el servidor
+  if(r.foto === undefined) delete fila.foto;
+  return fila;
 }
 function rowToReceta(row){
   return {
@@ -731,8 +734,10 @@ function rowToReceta(row){
     costo: Number(row.costo)||0,
     medioPago: row.medio_pago || "",
     observacion: row.observacion || "",
-    foto: row.foto || null,
+    // sin la columna foto en la fila (la lista no la carga) queda undefined = "no cargada"
+    foto: ("foto" in row) ? (row.foto || null) : undefined,
     fotoTipo: row.foto_tipo || null,
+    tieneFoto: ("tiene_foto" in row) ? !!row.tiene_foto : !!row.foto,
     mes: row.mes || "",
     elaboracionConfirmadaAt: row.elaboracion_confirmada_at || null,
     rut: row.rut || "",
@@ -765,6 +770,12 @@ function rowToPaciente(row){
 }
 
 /* ---------------- lectura/escritura contra Supabase (nube, compartido en tiempo real) ---------------- */
+/* Columnas que se cargan de cada receta: todas menos `foto` (las fotos/PDF guardadas en la tabla
+   pesan ~19 MB y se bajaban enteras en cada carga). `tiene_foto` la calcula la base; la foto se
+   pide solo al abrir la receta (ver cargarFotoReceta). */
+var COLUMNAS_RECETA = "id,paciente_id,paciente_nombre,tutor,telefono,principios_activos,csp,fecha_pago," +
+  "fecha_cotizado,estado,recetario,monto,costo,medio_pago,observacion,foto_tipo,tiene_foto,mes," +
+  "elaboracion_confirmada_at,rut,correo,origen,adjuntos,created_at,updated_at";
 function sortRecetasArr(arr){
   arr.sort(function(a,b){ return (b.createdAt||"").localeCompare(a.createdAt||""); });
   return arr;
@@ -796,8 +807,8 @@ function cambiosReceta(r){
 function saveRecetaRow(r){
   var cambios = cambiosReceta(r);
   var op = cambios
-    ? sb.from("recetas").update(cambios).eq("id", r.id).select()
-    : sb.from("recetas").upsert(recetaToRow(r)).select();
+    ? sb.from("recetas").update(cambios).eq("id", r.id).select(COLUMNAS_RECETA)
+    : sb.from("recetas").upsert(recetaToRow(r)).select(COLUMNAS_RECETA);
   return op.then(function(res){
     if(res.error){ console.error(res.error); toast("No se pudo guardar en el servidor: " + res.error.message, true); return false; }
     // la fila que devuelve el servidor trae también lo que cambió otro (p. ej. monto y costo)
@@ -856,7 +867,7 @@ function replaceAllData(pacientes, recetas){
 function loadAllData(){
   return Promise.all([
     sb.from("pacientes").select("*"),
-    sb.from("recetas").select("*")
+    sb.from("recetas").select(COLUMNAS_RECETA)
   ]).then(function(results){
     var pacRes = results[0], recRes = results[1];
     if(pacRes.error){ console.error(pacRes.error); toast("No se pudieron cargar los pacientes: " + pacRes.error.message, true); }
@@ -1508,7 +1519,7 @@ function attachFotoToReceta(id, file){
     var i2 = state.recetas.findIndex(function(x){ return x.id===id; });
     if(i2<0) return;
     state.recetas[i2] = Object.assign({}, state.recetas[i2], {
-      foto: result.dataUrl, fotoTipo: result.tipo, updatedAt: new Date().toISOString()
+      foto: result.dataUrl, fotoTipo: result.tipo, tieneFoto: true, updatedAt: new Date().toISOString()
     });
     render();
     toast("Foto/PDF adjuntado a la receta de " + nombrePaciente);
@@ -1551,7 +1562,7 @@ function recetasTable(list, showPaciente, editFields){
           ? '<td><div style="display:flex;align-items:center;gap:4px;">'+inputNombre+'<span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span></div></td>'
           : '<td>'+inputNombre+'</td>';
       } else {
-        html += '<td><div class="cell-main">'+esc(r.pacienteNombre||"—")+(r.foto?' <span title="Tiene foto/PDF adjunto">📎</span>':'')+(r.origen==="web"?' <span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span>':'')+'</div>' +
+        html += '<td><div class="cell-main">'+esc(r.pacienteNombre||"—")+((r.foto || r.tieneFoto)?' <span title="Tiene foto/PDF adjunto">📎</span>':'')+(r.origen==="web"?' <span title="Solicitud desde la web (farmaciascurie.cl)">🌐</span>':'')+'</div>' +
           (r.tutor ? '<div class="cell-sub">'+esc(r.tutor)+'</div>' : '') + '</td>';
       }
     }
@@ -1803,7 +1814,7 @@ function emptyState(title, sub){
 /* ---------------- receta modal ---------------- */
 function openRecetaModal(recetaId, pacienteIdPreset){
   state.editingRecetaId = recetaId || null;
-  state.photoData = null; state.photoTipo = null;
+  state.photoData = null; state.photoTipo = null; state.photoTocada = false; state.photoCargando = false;
   var r = recetaId ? state.recetas.find(function(x){return x.id===recetaId;}) : null;
 
   $("rf-title").textContent = r ? "Editar receta" : "Nueva receta";
@@ -1828,10 +1839,30 @@ function openRecetaModal(recetaId, pacienteIdPreset){
   }
 
   if(r && r.foto){ state.photoData = r.foto; state.photoTipo = r.fotoTipo; }
+  else if(r && r.foto === undefined && r.tieneFoto){ cargarFotoReceta(r.id); }
   renderPhotoPreview();
   renderSolicitudWeb(r);
 
   openModal("modal-receta");
+}
+/* La lista no trae las fotos: se pide la de esta receta al abrirla. Mientras llega, guardar el
+   formulario no toca la foto (ver saveReceta). */
+function cargarFotoReceta(id){
+  state.photoCargando = true;
+  $("rf-photo-hint").textContent = "Cargando foto…";
+  sb.from("recetas").select("foto,foto_tipo").eq("id", id).maybeSingle().then(function(res){
+    if(state.editingRecetaId !== id) return;
+    state.photoCargando = false;
+    if(res.error || !res.data){ $("rf-photo-hint").textContent = "No se pudo cargar la foto"; return; }
+    var idx = state.recetas.findIndex(function(x){ return x.id === id; });
+    if(idx >= 0) state.recetas[idx] = Object.assign({}, state.recetas[idx], {foto: res.data.foto || null, fotoTipo: res.data.foto_tipo || null});
+    if(recetasServidor[id]){ recetasServidor[id].foto = res.data.foto || null; recetasServidor[id].foto_tipo = res.data.foto_tipo || null; }
+    if(!state.photoTocada){
+      state.photoData = res.data.foto || null; state.photoTipo = res.data.foto_tipo || null;
+      renderPhotoPreview();
+      $("rf-photo-hint").textContent = "";
+    }
+  });
 }
 /* Solicitudes que llegan del formulario de la tienda (función recibir-cotizacion-web):
    RUT, correo y hasta 3 archivos privados, que se abren con enlaces firmados de 10 minutos. */
@@ -1917,6 +1948,12 @@ function saveReceta(){
       mes: (fecha ? fecha.slice(0,7) : currentMes()),
       updatedAt: now
     };
+    // foto aún sin bajar (o que no se pudo bajar) y que no se cambió: se deja como está
+    if(existing && !state.photoTocada && existing.foto === undefined){
+      data.foto = undefined;
+      data.fotoTipo = existing.fotoTipo || null;
+    }
+    data.tieneFoto = data.foto === undefined ? !!(existing && existing.tieneFoto) : !!data.foto;
     if(state.editingRecetaId){
       var idx = state.recetas.findIndex(function(x){return x.id===state.editingRecetaId;});
       if(idx<0){ toast("No se encontró la receta a actualizar", true); return; }
@@ -2010,6 +2047,7 @@ async function handlePhotoFile(file){
     var result = await fileToCompressedDataURL(file);
     state.photoData = result.dataUrl;
     state.photoTipo = result.tipo;
+    state.photoTocada = true;
     renderPhotoPreview();
     $("rf-photo-hint").textContent = "Adjunto listo (" + Math.round(result.dataUrl.length/1024) + " KB aprox.)";
   }catch(err){
@@ -2035,7 +2073,7 @@ function renderPhotoPreview(){
   var box = $("rf-photo-preview");
   if(!state.photoData){ box.innerHTML=""; $("rf-photo-hint").textContent=""; return; }
   box.innerHTML = '<div class="photo-preview"><img src="'+state.photoData+'"><div class="photo-remove" id="rf-photo-remove">✕</div></div>';
-  $("rf-photo-remove").addEventListener("click", function(){ state.photoData=null; state.photoTipo=null; renderPhotoPreview(); $("rf-photo-hint").textContent=""; });
+  $("rf-photo-remove").addEventListener("click", function(){ state.photoData=null; state.photoTipo=null; state.photoTocada=true; renderPhotoPreview(); $("rf-photo-hint").textContent=""; });
 }
 function fileToCompressedDataURL(file){
   return new Promise(function(resolve, reject){

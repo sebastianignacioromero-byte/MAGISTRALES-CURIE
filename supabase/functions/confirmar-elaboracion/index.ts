@@ -379,6 +379,7 @@ if (typeof Deno !== "undefined") {
         const nuevas = productos!.slice(1).map((p, i) => {
           const fila: Record<string, unknown> = { ...original };
           delete fila.elaboracion_confirmada_at;
+          delete fila.tiene_foto; // columna calculada por la base: no se puede escribir
           return {
             ...fila,
             id: "id" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + i,
