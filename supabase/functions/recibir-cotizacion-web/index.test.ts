@@ -48,3 +48,31 @@ test("limpiar texto y mes", () => {
   assert.equal(limpiarTexto("  hola\n\tmundo  "), "hola mundo");
   assert.match(mesActual(), /^\d{4}-\d{2}$/);
 });
+
+test("tipo real del archivo por su contenido", async () => {
+  const { tipoPorFirma } = await import("./index.ts");
+  const b = (...x: number[]) => new Uint8Array(x);
+  const t = (s: string) => new TextEncoder().encode(s);
+  assert.equal(tipoPorFirma(b(0xff, 0xd8, 0xff, 0xe0)), "image/jpeg");
+  assert.equal(tipoPorFirma(b(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)), "image/png");
+  assert.equal(tipoPorFirma(t("RIFF\0\0\0\0WEBPVP8 ")), "image/webp");
+  assert.equal(tipoPorFirma(t("%PDF-1.7\n")), "application/pdf");
+  assert.equal(tipoPorFirma(t("\0\0\0\x18ftypheic\0\0")), "image/heic");
+  assert.equal(tipoPorFirma(t("\0\0\0\x18ftypmif1\0\0")), "image/heif");
+  // un HTML o un ejecutable disfrazado de foto no pasa
+  assert.equal(tipoPorFirma(t("<html><script>")), null);
+  assert.equal(tipoPorFirma(t("MZ\x90\0")), null);
+  assert.equal(tipoPorFirma(t("\0\0\0\x18ftypmp42\0\0")), null);
+  assert.equal(tipoPorFirma(b()), null);
+});
+
+test("IP del cliente y huella", async () => {
+  const { ipCliente, huellaIp } = await import("./index.ts");
+  assert.equal(ipCliente(new Headers({ "x-forwarded-for": "190.1.2.3, 10.0.0.1" })), "190.1.2.3");
+  assert.equal(ipCliente(new Headers({ "cf-connecting-ip": "190.1.2.4" })), "190.1.2.4");
+  assert.equal(ipCliente(new Headers()), null);
+  const a = await huellaIp("190.1.2.3", "sal"), b2 = await huellaIp("190.1.2.3", "otra");
+  assert.equal(a.length, 32);
+  assert.notEqual(a, b2);
+  assert.ok(!a.includes("190"));
+});

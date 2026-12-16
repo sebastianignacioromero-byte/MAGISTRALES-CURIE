@@ -6,7 +6,8 @@ alter table public.recetas
   add column if not exists rut text,
   add column if not exists correo text,
   add column if not exists origen text,      -- 'web' cuando viene del formulario de la tienda
-  add column if not exists adjuntos jsonb;   -- [{ruta, nombre, tipo, tamano}]
+  add column if not exists adjuntos jsonb,   -- [{ruta, nombre, tipo, tamano}]
+  add column if not exists ip_hash text;     -- huella (SHA-256 con sal secreta) de la IP, solo para el límite anti-spam
 
 -- 2) Bucket PRIVADO para los adjuntos (son datos de salud: nunca público).
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
@@ -25,3 +26,5 @@ create policy "leer adjuntos cotizaciones web" on storage.objects
 -- 4) Para el límite de solicitudes por correo/teléfono (anti-spam) de la función.
 create index if not exists recetas_origen_web_reciente
   on public.recetas (created_at desc) where origen = 'web';
+create index if not exists recetas_origen_web_ip
+  on public.recetas (ip_hash, created_at desc) where origen = 'web';

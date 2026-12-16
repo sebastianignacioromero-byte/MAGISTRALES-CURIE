@@ -52,8 +52,10 @@ Desde la tienda enviar una solicitud de prueba (RUT real válido y una foto). De
 
 ## Protecciones de la función
 - Solo acepta el `Origin` de la tienda; campo señuelo contra robots; RUT con dígito verificador.
-- Máx. 3 archivos, 5 MB c/u, solo foto (jpg/png/webp/heic) o PDF.
-- Máx. 5 solicitudes por hora con el mismo correo o teléfono.
+- Máx. 3 archivos, 5 MB c/u, solo foto (jpg/png/webp/heic) o PDF, **comprobado por el contenido del
+  archivo** (no por el tipo que declara el navegador). El pedido completo no puede pasar de 16 MB.
+- Máx. 5 solicitudes por hora con el mismo correo, teléfono o conexión (de la IP solo se guarda una
+  huella con sal secreta, `recetas.ip_hash`), y máx. 40 solicitudes web por hora en total.
 - Si falla el guardado de la receta, borra los archivos ya subidos (no quedan huérfanos).
 
 ## Pruebas de la lógica
