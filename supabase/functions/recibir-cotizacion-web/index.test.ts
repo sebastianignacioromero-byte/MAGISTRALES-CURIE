@@ -76,3 +76,19 @@ test("IP del cliente y huella", async () => {
   assert.notEqual(a, b2);
   assert.ok(!a.includes("190"));
 });
+
+test("una receta por archivo: Nombre, Nombre 2, Nombre 3", async () => {
+  const { nombresParaArchivos } = await import("./index.ts");
+  assert.deepEqual(nombresParaArchivos("Sebastian", 1), ["Sebastian"]);
+  assert.deepEqual(nombresParaArchivos(" Sebastian ", 2), ["Sebastian", "Sebastian 2"]);
+  assert.deepEqual(nombresParaArchivos("Sebastian", 3), ["Sebastian", "Sebastian 2", "Sebastian 3"]);
+  // salta nombres ya usados en recetas activas (sin importar mayúsculas ni tildes)
+  assert.deepEqual(nombresParaArchivos("José Pérez", 3, ["JOSE PEREZ 2", "José Pérez"]), ["José Pérez", "José Pérez 3", "José Pérez 4"]);
+  assert.deepEqual(nombresParaArchivos("Ana", 0), []);
+});
+
+test("los límites por hora alcanzan para 5 solicitudes de 3 archivos", async () => {
+  const m = await import("./index.ts");
+  assert.equal(m.MAX_SOLICITUDES_POR_HORA, 5 * m.MAX_ARCHIVOS);
+  assert.equal(m.MAX_SOLICITUDES_WEB_POR_HORA, 40 * m.MAX_ARCHIVOS);
+});
