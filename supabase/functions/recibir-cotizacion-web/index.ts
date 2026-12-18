@@ -29,8 +29,9 @@ export const MAX_BYTES_ARCHIVO = 5 * 1024 * 1024;
 export const TIPOS_PERMITIDOS = [
   "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "application/pdf",
 ];
-export const MAX_SOLICITUDES_POR_HORA = 5;
-export const MAX_SOLICITUDES_WEB_POR_HORA = 40;
+/* Los límites cuentan recetas, y cada archivo crea su propia receta: 5 solicitudes de hasta 3 archivos. */
+export const MAX_SOLICITUDES_POR_HORA = 5 * MAX_ARCHIVOS;
+export const MAX_SOLICITUDES_WEB_POR_HORA = 40 * MAX_ARCHIVOS;
 export const MAX_BYTES_PEDIDO = 16 * 1024 * 1024;
 
 /* Tipo real del archivo según sus primeros bytes (el tipo que manda el navegador se puede
@@ -117,6 +118,23 @@ export function nuevoId(): string {
   return "id" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+const normalizarNombre = (s: string) =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/* El laboratorio procesa una receta a la vez: cada archivo es una receta aparte.
+   1er archivo -> "Nombre"; los demás -> "Nombre 2", "Nombre 3"... saltando los nombres que ya
+   están en uso en otras recetas activas (sin distinguir mayúsculas ni tildes). */
+export function nombresParaArchivos(nombre: string, cuantos: number, existentes: string[] = []): string[] {
+  const base = nombre.trim();
+  const usados = new Set(existentes.map(normalizarNombre));
+  const nombres = cuantos > 0 ? [base] : [];
+  for (let n = 2; nombres.length < cuantos; n++) {
+    const candidato = `${base} ${n}`;
+    if (!usados.has(normalizarNombre(candidato))) nombres.push(candidato);
+  }
+  return nombres;
+}
+
 /* ---------------- servidor (solo en Supabase / Deno) ---------------- */
 
 // deno-lint-ignore no-explicit-any
@@ -201,33 +219,48 @@ if (D && typeof D.serve === "function") {
     if (count >= MAX_SOLICITUDES_POR_HORA) return responder(429, { ok: false, error: "Recibimos varias solicitudes tuyas. Intenta de nuevo en un rato." }, origin);
     if (await contar() >= MAX_SOLICITUDES_WEB_POR_HORA) return responder(429, { ok: false, error: "Estamos recibiendo muchas solicitudes. Intenta de nuevo en un rato." }, origin);
 
-    const id = nuevoId();
-    const adjuntos: Record<string, unknown>[] = [];
+    // Nombres para las recetas extra ("Nombre 2"...), sin chocar con recetas activas.
+    let existentes: string[] = [];
+    if (archivos.length > 1) {
+      const { data } = await sb.from("recetas").select("paciente_nombre")
+        .in("estado", ["POR COTIZAR", "COTIZADO", "PAGADO", "NOTIFICADO"])
+        .ilike("paciente_nombre", `${nombre.replace(/[\\%_]/g, "\\$&")}%`);
+      existentes = ((data || []) as { paciente_nombre: string }[]).map((r) => r.paciente_nombre || "");
+    }
+    const nombres = nombresParaArchivos(nombre, archivos.length, existentes);
+
+    // Una receta por archivo, cada una con su propio id, carpeta y adjunto, y los mismos datos.
+    const ahora = new Date().toISOString();
+    const filas: Record<string, unknown>[] = [];
+    const subidos: string[] = [];
     for (let i = 0; i < archivos.length; i++) {
       const f = archivos[i];
-      const ruta = `${id}/${nombreArchivoSeguro(f.name, i + 1)}`;
+      const id = nuevoId() + i;
+      const ruta = `${id}/${nombreArchivoSeguro(f.name, 1)}`;
       const { error } = await sb.storage.from(BUCKET).upload(ruta, f, { contentType: tipos[i], upsert: false });
       if (error) {
         console.error("subir adjunto", error.message);
-        if (adjuntos.length) await sb.storage.from(BUCKET).remove(adjuntos.map((a) => a.ruta as string));
+        if (subidos.length) await sb.storage.from(BUCKET).remove(subidos);
         return responder(500, { ok: false, error: "No pudimos guardar los archivos. Intenta de nuevo." }, origin);
       }
-      adjuntos.push({ ruta, nombre: limpiarTexto(f.name, 120), tipo: tipos[i], tamano: f.size });
+      subidos.push(ruta);
+      filas.push({
+        id, paciente_id: null, paciente_nombre: nombres[i], tutor: "", telefono,
+        principios_activos: "", csp: "", fecha_pago: null, fecha_cotizado: null,
+        estado: "POR COTIZAR", recetario: "Salcobrand", monto: 0, costo: 0, medio_pago: "",
+        observacion: "Solicitud desde la web (farmaciascurie.cl)",
+        foto: null, foto_tipo: null, mes: mesActual(),
+        rut, correo, origen: "web",
+        adjuntos: [{ ruta, nombre: limpiarTexto(f.name, 120), tipo: tipos[i], tamano: f.size }],
+        ip_hash: ipHash, created_at: ahora, updated_at: ahora,
+      });
     }
 
-    const ahora = new Date().toISOString();
-    const { error: errIns } = await sb.from("recetas").insert({
-      id, paciente_id: null, paciente_nombre: nombre, tutor: "", telefono,
-      principios_activos: "", csp: "", fecha_pago: null, fecha_cotizado: null,
-      estado: "POR COTIZAR", recetario: "Salcobrand", monto: 0, costo: 0, medio_pago: "",
-      observacion: "Solicitud desde la web (farmaciascurie.cl)",
-      foto: null, foto_tipo: null, mes: mesActual(),
-      rut, correo, origen: "web", adjuntos, ip_hash: ipHash,
-      created_at: ahora, updated_at: ahora,
-    });
+    // todas las recetas en un solo insert: se crean todas o ninguna
+    const { error: errIns } = await sb.from("recetas").insert(filas);
     if (errIns) {
       console.error("insertar receta", errIns.message);
-      await sb.storage.from(BUCKET).remove(adjuntos.map((a) => a.ruta as string));
+      await sb.storage.from(BUCKET).remove(subidos);
       return responder(500, { ok: false, error: "No pudimos registrar tu solicitud. Intenta de nuevo." }, origin);
     }
     return responder(200, { ok: true }, origin);

@@ -57,6 +57,12 @@ Desde la tienda enviar una solicitud de prueba (RUT real válido y una foto). De
 - Máx. 5 solicitudes por hora con el mismo correo, teléfono o conexión (de la IP solo se guarda una
   huella con sal secreta, `recetas.ip_hash`), y máx. 40 solicitudes web por hora en total.
 - Si falla el guardado de la receta, borra los archivos ya subidos (no quedan huérfanos).
+- **Una receta por archivo** (el laboratorio procesa de a una): si el paciente "Sebastian" sube 2
+  archivos se crean "Sebastian" y "Sebastian 2", cada una con 1 adjunto y los mismos teléfono, RUT,
+  correo y observación. Si "Sebastian 2" ya existe en una receta activa, se usa el siguiente número
+  libre. Se crean todas en un solo paso (todas o ninguna).
+- Los límites por hora cuentan recetas, por eso son 15 por persona y 120 en total (= 5 y 40
+  solicitudes de hasta 3 archivos).
 
 ## Pruebas de la lógica
 `node --experimental-strip-types --test supabase/functions/recibir-cotizacion-web/index.test.ts`
